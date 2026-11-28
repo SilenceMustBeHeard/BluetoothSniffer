@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bluetooth-sniffer"
+version = "0.1.0"
+description = "Passive Bluetooth Classic and BLE monitoring desktop application"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [
+    { name = "SilenceMustBeHeard" }
+]
+keywords = [
+    "bluetooth",
+    "ble",
+    "bluez",
+    "monitoring",
+    "linux",
+    "pyside6"
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"

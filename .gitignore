@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Runtime data
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+data/logs/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
