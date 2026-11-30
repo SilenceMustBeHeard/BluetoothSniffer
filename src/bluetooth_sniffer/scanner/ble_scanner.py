@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 
 """Passive BLE discovery using BlueZ D-Bus."""
 
@@ -6,7 +5,6 @@ import argparse
 from datetime import datetime
 
 from gi.repository import Gio, GLib
-
 
 BLUEZ_SERVICE = "org.bluez"
 OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"

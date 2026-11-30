@@ -1,7 +1,6 @@
 
 from gi.repository import Gio, GLib
 
-
 BLUEZ_SERVICE = "org.bluez"
 OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
 ADAPTER_PATH = "/org/bluez/hci0"
@@ -92,4 +91,3 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
-PY
