@@ -56,3 +56,33 @@ def test_observation_data_is_immutable() -> None:
 
     with pytest.raises(TypeError):
         observation.manufacturer_data[0x004C] = "changed"
+
+
+
+def test_service_data_is_preserved() -> None:
+    observation = DeviceObservation(
+        address="AA:BB:CC:DD:EE:FF",
+        service_data={"180D": "01 02 03"},
+    )
+
+    assert observation.service_data["180D"] == "01 02 03"
+
+
+def test_uuids_are_normalized_to_tuple() -> None:
+    observation = DeviceObservation(
+        address="AA:BB:CC:DD:EE:FF",
+        uuids=["180D", "180F"],
+    )
+
+    assert observation.uuids == ("180D", "180F")
+    assert isinstance(observation.uuids, tuple)
+
+
+def test_manufacturer_data_is_immutable() -> None:
+    observation = DeviceObservation(
+        address="AA:BB:CC:DD:EE:FF",
+        manufacturer_data={0x004C: "01 02 03"},
+    )
+
+    with pytest.raises(TypeError):
+        observation.manufacturer_data[0x004C] = "04 05 06"
