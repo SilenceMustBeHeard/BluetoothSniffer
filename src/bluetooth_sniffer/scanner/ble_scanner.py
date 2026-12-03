@@ -2,9 +2,10 @@
 """Passive BLE discovery using BlueZ D-Bus."""
 
 import argparse
-from datetime import datetime
 
 from gi.repository import Gio, GLib
+
+from bluetooth_sniffer.models import DeviceObservation
 
 BLUEZ_SERVICE = "org.bluez"
 OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
@@ -34,6 +35,7 @@ def unpack(value):
 
 
 def get_managed_objects(bus):
+    """Return all objects currently managed by BlueZ."""
     reply = bus.call_sync(
         BLUEZ_SERVICE,
         "/",
@@ -49,6 +51,7 @@ def get_managed_objects(bus):
 
 
 def get_device_address(path):
+    """Extract a Bluetooth address from a BlueZ object path."""
     return path.rsplit("/", 1)[-1].removeprefix("dev_").replace("_", ":")
 
 
@@ -73,42 +76,78 @@ def format_data(value):
     return value
 
 
-def print_device(path, properties, event):
+def normalize_device_observation(path, properties):
+    """Convert BlueZ device properties into a domain observation."""
     address = unpack(properties.get("Address")) or get_device_address(path)
-    name = unpack(properties.get("Name")) or unpack(properties.get("Alias"))
-    rssi = unpack(properties.get("RSSI"))
-    address_type = unpack(properties.get("AddressType"))
-    tx_power = unpack(properties.get("TxPower"))
 
-    timestamp = datetime.now().astimezone().strftime("%H:%M:%S")
+    name = (
+        unpack(properties.get("Name"))
+        or unpack(properties.get("Alias"))
+    )
+
+    manufacturer_data = unpack(properties.get("ManufacturerData")) or {}
+    service_data = unpack(properties.get("ServiceData")) or {}
+    uuids = unpack(properties.get("UUIDs")) or ()
+
+    return DeviceObservation(
+        address=address,
+        name=name,
+        address_type=unpack(properties.get("AddressType")),
+        rssi=unpack(properties.get("RSSI")),
+        tx_power=unpack(properties.get("TxPower")),
+        manufacturer_data={
+            int(company_id): format_data(data)
+            for company_id, data in manufacturer_data.items()
+        },
+        service_data={
+            str(uuid): format_data(data)
+            for uuid, data in service_data.items()
+        },
+        uuids=tuple(uuids),
+        connectable=unpack(properties.get("Connectable")),
+    )
+
+
+def print_observation(observation, event):
+    """Display a normalized observation in the terminal."""
+    timestamp = observation.observed_at.strftime("%H:%M:%S")
 
     print(f"\n[{event}] {timestamp}")
-    print(f"  Address:      {address}")
-    print(f"  Name:         {name or 'Unknown'}")
-    print(f"  Address type: {address_type or 'Unknown'}")
-    print(f"  RSSI:         {rssi if rssi is not None else 'Not currently reported'}")
+    print(f"  Address:      {observation.address}")
+    print(f"  Name:         {observation.name or 'Unknown'}")
+    print(f"  Address type: {observation.address_type or 'Unknown'}")
+    print(
+        "  RSSI:         "
+        f"{observation.rssi if observation.rssi is not None else 'Not currently reported'}"
+    )
 
-    if rssi is not None:
+    if observation.rssi is not None:
         print("  RSSI unit:    dBm")
 
-    if tx_power is not None:
-        print(f"  TX Power:     {tx_power} dBm")
+    if observation.tx_power is not None:
+        print(f"  TX Power:     {observation.tx_power} dBm")
 
-    manufacturer_data = unpack(properties.get("ManufacturerData"))
-    if manufacturer_data:
+    if observation.manufacturer_data:
         print("  Manufacturer data:")
-        for company_id, data in manufacturer_data.items():
-            print(f"    0x{company_id:04X}: {format_data(data)}")
+        for company_id, data in observation.manufacturer_data.items():
+            print(f"    0x{company_id:04X}: {data}")
 
-    service_data = unpack(properties.get("ServiceData"))
-    if service_data:
+    if observation.service_data:
         print("  Service data:")
-        for uuid, data in service_data.items():
-            print(f"    {uuid}: {format_data(data)}")
+        for uuid, data in observation.service_data.items():
+            print(f"    {uuid}: {data}")
 
-    uuids = unpack(properties.get("UUIDs"))
-    if uuids:
-        print(f"  Service UUIDs: {', '.join(uuids)}")
+    if observation.uuids:
+        print(f"  Service UUIDs: {', '.join(observation.uuids)}")
+
+    if observation.connectable is not None:
+        print(f"  Connectable:  {observation.connectable}")
+
+
+def emit_observation(path, properties, event, state):
+    """Normalize a device and pass it to the configured observer."""
+    observation = normalize_device_observation(path, properties)
+    state["on_observation"](observation, event)
 
 
 def on_interfaces_added(
@@ -120,6 +159,7 @@ def on_interfaces_added(
     parameters,
     user_data,
 ):
+    """Handle newly discovered BlueZ device objects."""
     path, interfaces = parameters.unpack()
 
     if not path.startswith(DEVICE_PREFIX):
@@ -132,7 +172,12 @@ def on_interfaces_added(
     device_cache = user_data["devices"]
     device_cache[path] = dict(properties)
 
-    print_device(path, device_cache[path], "DEVICE DISCOVERED")
+    emit_observation(
+        path,
+        device_cache[path],
+        "DEVICE DISCOVERED",
+        user_data,
+    )
 
 
 def on_properties_changed(
@@ -144,6 +189,7 @@ def on_properties_changed(
     parameters,
     user_data,
 ):
+    """Merge changed properties and emit an updated observation."""
     if not object_path.startswith(DEVICE_PREFIX):
         return
 
@@ -152,21 +198,26 @@ def on_properties_changed(
     if changed_interface != DEVICE_INTERFACE:
         return
 
-    if not (RELEVANT_PROPERTIES.intersection(changed)
-            or RELEVANT_PROPERTIES.intersection(invalidated)):
+    if not (
+        RELEVANT_PROPERTIES.intersection(changed)
+        or RELEVANT_PROPERTIES.intersection(invalidated)
+    ):
         return
 
     device_cache = user_data["devices"]
     properties = device_cache.setdefault(object_path, {})
 
-    # Merge changed properties into the cached device state.
     properties.update(changed)
 
-    # Remove properties BlueZ explicitly marked as invalidated.
     for property_name in invalidated:
         properties.pop(property_name, None)
 
-    print_device(object_path, properties, "DEVICE UPDATED")
+    emit_observation(
+        object_path,
+        properties,
+        "DEVICE UPDATED",
+        user_data,
+    )
 
 
 def main():
@@ -203,7 +254,6 @@ def main():
         print("Stop the other scan before running this test.")
         return 1
 
-    # Initialize cache with devices already known to BlueZ.
     device_cache = {
         path: dict(interfaces[DEVICE_INTERFACE])
         for path, interfaces in objects.items()
@@ -211,7 +261,10 @@ def main():
         and DEVICE_INTERFACE in interfaces
     }
 
-    state = {"devices": device_cache}
+    state = {
+        "devices": device_cache,
+        "on_observation": print_observation,
+    }
 
     print("BluetoothSniffer - Passive BLE Scanner")
     print("=" * 46)
