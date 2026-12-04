@@ -5,9 +5,12 @@ from gi.repository import GLib
 
 from bluetooth_sniffer.models import DeviceObservation
 from bluetooth_sniffer.scanner.ble_scanner import (
+    DEVICE_INTERFACE,
     format_data,
     get_device_address,
     normalize_device_observation,
+    on_interfaces_added,
+    on_properties_changed,
     unpack,
 )
 
@@ -130,3 +133,180 @@ def test_normalize_preserves_false_connectable_value():
     )
 
     assert observation.connectable is False
+
+
+
+class FakeParameters:
+    """Minimal stand-in for a D-Bus signal parameters Variant."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def unpack(self):
+        return self.value
+
+
+def test_interfaces_added_emits_device_observation():
+    path = DEVICE_PATH
+    properties = {
+        "Address": "DC:23:51:C3:44:73",
+        "Name": "New BLE Device",
+        "RSSI": -70,
+    }
+
+    received = []
+    state = {
+        "devices": {},
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    on_interfaces_added(
+        None,
+        None,
+        None,
+        None,
+        None,
+        FakeParameters((path, {DEVICE_INTERFACE: properties})),
+        state,
+    )
+
+    assert path in state["devices"]
+    assert len(received) == 1
+
+    observation, event = received[0]
+
+    assert isinstance(observation, DeviceObservation)
+    assert observation.name == "New BLE Device"
+    assert observation.rssi == -70
+    assert event == "DEVICE DISCOVERED"
+
+
+def test_interfaces_added_ignores_non_device_path():
+    received = []
+    state = {
+        "devices": {},
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    on_interfaces_added(
+        None,
+        None,
+        None,
+        None,
+        None,
+        FakeParameters(("/org/bluez/hci0", {})),
+        state,
+    )
+
+    assert received == []
+    assert state["devices"] == {}
+
+
+def test_properties_changed_merges_device_properties():
+    properties = {
+        "Address": "DC:23:51:C3:44:73",
+        "Name": "Existing Device",
+        "RSSI": -80,
+    }
+
+    received = []
+    state = {
+        "devices": {DEVICE_PATH: properties.copy()},
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    on_properties_changed(
+        None,
+        None,
+        DEVICE_PATH,
+        None,
+        None,
+        FakeParameters(
+            (
+                DEVICE_INTERFACE,
+                {"RSSI": -55},
+                [],
+            )
+        ),
+        state,
+    )
+
+    observation, event = received[0]
+
+    assert observation.name == "Existing Device"
+    assert observation.rssi == -55
+    assert state["devices"][DEVICE_PATH]["RSSI"] == -55
+    assert event == "DEVICE UPDATED"
+
+
+def test_properties_changed_removes_invalidated_properties():
+    properties = {
+        "Address": "DC:23:51:C3:44:73",
+        "Name": "Existing Device",
+        "RSSI": -65,
+    }
+
+    received = []
+    state = {
+        "devices": {DEVICE_PATH: properties.copy()},
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    on_properties_changed(
+        None,
+        None,
+        DEVICE_PATH,
+        None,
+        None,
+        FakeParameters(
+            (
+                DEVICE_INTERFACE,
+                {},
+                ["RSSI"],
+            )
+        ),
+        state,
+    )
+
+    observation, event = received[0]
+
+    assert "RSSI" not in state["devices"][DEVICE_PATH]
+    assert observation.rssi is None
+    assert observation.name == "Existing Device"
+    assert event == "DEVICE UPDATED"
+
+
+def test_properties_changed_ignores_irrelevant_properties():
+    received = []
+    state = {
+        "devices": {DEVICE_PATH: {"Name": "Existing Device"}},
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    on_properties_changed(
+        None,
+        None,
+        DEVICE_PATH,
+        None,
+        None,
+        FakeParameters(
+            (
+                DEVICE_INTERFACE,
+                {"Connected": True},
+                [],
+            )
+        ),
+        state,
+    )
+
+    assert received == []
