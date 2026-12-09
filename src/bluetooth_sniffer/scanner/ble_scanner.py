@@ -6,6 +6,10 @@ import argparse
 from gi.repository import Gio, GLib
 
 from bluetooth_sniffer.models import DeviceObservation
+from bluetooth_sniffer.scanner.tracker_integration import (
+    create_tracker_callback,
+)
+from bluetooth_sniffer.tracker import DeviceTracker, TrackedDevice
 
 BLUEZ_SERVICE = "org.bluez"
 OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
@@ -144,6 +148,23 @@ def print_observation(observation, event):
         print(f"  Connectable:  {observation.connectable}")
 
 
+def print_tracked_device(
+    tracked_device: TrackedDevice,
+    event: str,
+) -> None:
+    """Display an observation together with its tracking information."""
+
+    print_observation(
+        tracked_device.latest_observation,
+        event,
+    )
+
+    print(
+        f"  Tracked observations: "
+        f"{tracked_device.observation_count}"
+    )
+
+
 def emit_observation(path, properties, event, state):
     """Normalize a device and pass it to the configured observer."""
     observation = normalize_device_observation(path, properties)
@@ -261,9 +282,15 @@ def main():
         and DEVICE_INTERFACE in interfaces
     }
 
+
+    tracker = DeviceTracker()
+
     state = {
         "devices": device_cache,
-        "on_observation": print_observation,
+        "on_observation": create_tracker_callback(
+            tracker,
+            print_tracked_device,
+        ),
     }
 
     print("BluetoothSniffer - Passive BLE Scanner")
@@ -273,6 +300,7 @@ def main():
     print("Transport: BLE")
     print("Pairing / connections: disabled")
     print("\nStarting discovery...\n")
+
 
     loop = GLib.MainLoop()
     subscriptions = []
