@@ -192,3 +192,41 @@ def test_repository_accepts_explicit_observation(repository) -> None:
 
     assert len(history) == 3
     assert [item.rssi for item in history] == [-70, -85, -95]
+
+
+def test_repository_restores_data_after_reopening_database(
+    tmp_path,
+) -> None:
+    database_path = tmp_path / "persistent.db"
+
+
+    database = Database(database_path)
+    repository = DeviceRepository(database)
+    tracker = DeviceTracker()
+
+    first = tracker.update(create_observation(rssi=-70))
+    repository.save(first)
+
+    second = tracker.update(create_observation(rssi=-85))
+    repository.save(second)
+
+    database.close()
+
+
+    reopened_database = Database(database_path)
+    reopened_repository = DeviceRepository(reopened_database)
+
+    restored = reopened_repository.get("AA:BB:CC:DD:EE:FF")
+    history = reopened_repository.get_observations(
+        "AA:BB:CC:DD:EE:FF"
+    )
+
+    assert restored is not None
+    assert restored.address == "AA:BB:CC:DD:EE:FF"
+    assert restored.observation_count == 2
+    assert restored.latest_observation.rssi == -85
+
+    assert len(history) == 2
+    assert [item.rssi for item in history] == [-70, -85]
+
+    reopened_database.close()
