@@ -78,6 +78,26 @@ class DeviceTracker:
         self._devices[address] = tracked_device
         return tracked_device
 
+    def restore(self, tracked_device: TrackedDevice) -> None:
+        """Restore a previously persisted tracked device."""
+
+        address = self._normalize_address(tracked_device.address)
+
+        if address != self._normalize_address(
+            tracked_device.latest_observation.address
+        ):
+            raise ValueError(
+                "Tracked device address does not match its latest observation."
+            )
+
+        self._devices[address] = TrackedDevice(
+            address=address,
+            first_seen=tracked_device.first_seen,
+            last_seen=tracked_device.last_seen,
+            observation_count=tracked_device.observation_count,
+            latest_observation=tracked_device.latest_observation,
+        )
+
     def get(self, address: str) -> TrackedDevice | None:
         """Return a tracked device by Bluetooth address."""
 
