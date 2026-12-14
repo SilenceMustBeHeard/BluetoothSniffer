@@ -6,8 +6,9 @@ import argparse
 from gi.repository import Gio, GLib
 
 from bluetooth_sniffer.models import DeviceObservation
-from bluetooth_sniffer.scanner.tracker_integration import (
-    create_tracker_callback,
+from bluetooth_sniffer.storage import Database, DeviceRepository
+from bluetooth_sniffer.storage.tracker_integration import (
+    create_persistent_tracker_callback,
 )
 from bluetooth_sniffer.tracker import DeviceTracker, TrackedDevice
 
@@ -251,153 +252,174 @@ def main():
         default=15,
         help="Scan duration in seconds (default: 15).",
     )
+    parser.add_argument(
+        "--database",
+        type=str,
+        default="data/bluetooth_sniffer.db",
+        help="SQLite database path.",
+    )
     args = parser.parse_args()
 
     if args.duration < 1 or args.duration > 300:
         parser.error("Duration must be between 1 and 300 seconds.")
 
-    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-    objects = get_managed_objects(bus)
-
-    adapter = objects.get(ADAPTER_PATH, {})
-    adapter_properties = adapter.get(ADAPTER_INTERFACE)
-
-    if adapter_properties is None:
-        print("ERROR: Intel hci0 adapter not found.")
-        return 1
-
-    if unpack(adapter_properties.get("Powered")) is not True:
-        print("ERROR: Bluetooth adapter is powered off.")
-        return 1
-
-    if unpack(adapter_properties.get("Discovering")) is True:
-        print("ERROR: Adapter is already discovering.")
-        print("Stop the other scan before running this test.")
-        return 1
-
-    device_cache = {
-        path: dict(interfaces[DEVICE_INTERFACE])
-        for path, interfaces in objects.items()
-        if path.startswith(DEVICE_PREFIX)
-        and DEVICE_INTERFACE in interfaces
-    }
-
-
-    tracker = DeviceTracker()
-
-    state = {
-        "devices": device_cache,
-        "on_observation": create_tracker_callback(
-            tracker,
-            print_tracked_device,
-        ),
-    }
-
-    print("BluetoothSniffer - Passive BLE Scanner")
-    print("=" * 46)
-    print(f"Adapter: {ADAPTER_PATH}")
-    print(f"Duration: {args.duration} seconds")
-    print("Transport: BLE")
-    print("Pairing / connections: disabled")
-    print("\nStarting discovery...\n")
-
-
-    loop = GLib.MainLoop()
-    subscriptions = []
-    started = False
+    database = Database(args.database)
 
     try:
-        subscriptions.append(
-            bus.signal_subscribe(
-                BLUEZ_SERVICE,
-                OBJECT_MANAGER,
-                "InterfacesAdded",
-                "/",
-                None,
-                Gio.DBusSignalFlags.NONE,
-                on_interfaces_added,
-                state,
-            )
-        )
+        repository = DeviceRepository(database)
 
-        subscriptions.append(
-            bus.signal_subscribe(
-                BLUEZ_SERVICE,
-                PROPERTIES_INTERFACE,
-                "PropertiesChanged",
-                None,
-                DEVICE_INTERFACE,
-                Gio.DBusSignalFlags.NONE,
-                on_properties_changed,
-                state,
-            )
-        )
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        objects = get_managed_objects(bus)
 
-        discovery_filter = {
-            "Transport": GLib.Variant("s", "le"),
-            "DuplicateData": GLib.Variant("b", True),
+        adapter = objects.get(ADAPTER_PATH, {})
+        adapter_properties = adapter.get(ADAPTER_INTERFACE)
+
+        if adapter_properties is None:
+            print("ERROR: Intel hci0 adapter not found.")
+            return 1
+
+        if unpack(adapter_properties.get("Powered")) is not True:
+            print("ERROR: Bluetooth adapter is powered off.")
+            return 1
+
+        if unpack(adapter_properties.get("Discovering")) is True:
+            print("ERROR: Adapter is already discovering.")
+            print("Stop the other scan before running this test.")
+            return 1
+
+        device_cache = {
+            path: dict(interfaces[DEVICE_INTERFACE])
+            for path, interfaces in objects.items()
+            if path.startswith(DEVICE_PREFIX)
+            and DEVICE_INTERFACE in interfaces
         }
 
-        bus.call_sync(
-            BLUEZ_SERVICE,
-            ADAPTER_PATH,
-            ADAPTER_INTERFACE,
-            "SetDiscoveryFilter",
-            GLib.Variant("(a{sv})", (discovery_filter,)),
-            GLib.VariantType.new("()"),
-            Gio.DBusCallFlags.NONE,
-            5000,
-            None,
-        )
+        tracker = DeviceTracker()
 
-        bus.call_sync(
-            BLUEZ_SERVICE,
-            ADAPTER_PATH,
-            ADAPTER_INTERFACE,
-            "StartDiscovery",
-            None,
-            GLib.VariantType.new("()"),
-            Gio.DBusCallFlags.NONE,
-            5000,
-            None,
-        )
-        started = True
+        # Restore previously tracked devices into memory.
+        restored_devices = repository.get_all()
 
-        GLib.timeout_add_seconds(args.duration, loop.quit)
-        loop.run()
+        for tracked_device in restored_devices:
+            tracker.restore(tracked_device)
 
-    except KeyboardInterrupt:
-        print("\nScan interrupted by user.")
+        state = {
+            "devices": device_cache,
+            "on_observation": create_persistent_tracker_callback(
+                tracker,
+                repository,
+                print_tracked_device,
+            ),
+        }
+
+        print("BluetoothSniffer - Passive BLE Scanner")
+        print("=" * 46)
+        print(f"Adapter: {ADAPTER_PATH}")
+        print(f"Duration: {args.duration} seconds")
+        print(f"Database: {args.database}")
+        print(f"Previously stored devices: {len(restored_devices)}")
+        print("Transport: BLE")
+        print("Pairing / connections: disabled")
+        print("\nStarting discovery...\n")
+
+        loop = GLib.MainLoop()
+        subscriptions = []
+        started = False
+
+        try:
+            subscriptions.append(
+                bus.signal_subscribe(
+                    BLUEZ_SERVICE,
+                    OBJECT_MANAGER,
+                    "InterfacesAdded",
+                    "/",
+                    None,
+                    Gio.DBusSignalFlags.NONE,
+                    on_interfaces_added,
+                    state,
+                )
+            )
+
+            subscriptions.append(
+                bus.signal_subscribe(
+                    BLUEZ_SERVICE,
+                    PROPERTIES_INTERFACE,
+                    "PropertiesChanged",
+                    None,
+                    DEVICE_INTERFACE,
+                    Gio.DBusSignalFlags.NONE,
+                    on_properties_changed,
+                    state,
+                )
+            )
+
+            discovery_filter = {
+                "Transport": GLib.Variant("s", "le"),
+                "DuplicateData": GLib.Variant("b", True),
+            }
+
+            bus.call_sync(
+                BLUEZ_SERVICE,
+                ADAPTER_PATH,
+                ADAPTER_INTERFACE,
+                "SetDiscoveryFilter",
+                GLib.Variant("(a{sv})", (discovery_filter,)),
+                GLib.VariantType.new("()"),
+                Gio.DBusCallFlags.NONE,
+                5000,
+                None,
+            )
+
+            bus.call_sync(
+                BLUEZ_SERVICE,
+                ADAPTER_PATH,
+                ADAPTER_INTERFACE,
+                "StartDiscovery",
+                None,
+                GLib.VariantType.new("()"),
+                Gio.DBusCallFlags.NONE,
+                5000,
+                None,
+            )
+            started = True
+
+            GLib.timeout_add_seconds(args.duration, loop.quit)
+            loop.run()
+
+        except KeyboardInterrupt:
+            print("\nScan interrupted by user.")
+
+        except GLib.Error as error:
+            print(f"\nD-Bus error: {error}")
+            return 1
+
+        finally:
+            if started:
+                try:
+                    bus.call_sync(
+                        BLUEZ_SERVICE,
+                        ADAPTER_PATH,
+                        ADAPTER_INTERFACE,
+                        "StopDiscovery",
+                        None,
+                        GLib.VariantType.new("()"),
+                        Gio.DBusCallFlags.NONE,
+                        5000,
+                        None,
+                    )
+                    print("\nDiscovery stopped.")
+                except GLib.Error as error:
+                    print(
+                        "\nWARNING: Could not stop discovery cleanly: "
+                        f"{error}"
+                    )
+
 
     except GLib.Error as error:
-        print(f"\nD-Bus error: {error}")
+        print(f"\nD-Bus initialization error: {error}")
         return 1
 
     finally:
-        if started:
-            try:
-                bus.call_sync(
-                    BLUEZ_SERVICE,
-                    ADAPTER_PATH,
-                    ADAPTER_INTERFACE,
-                    "StopDiscovery",
-                    None,
-                    GLib.VariantType.new("()"),
-                    Gio.DBusCallFlags.NONE,
-                    5000,
-                    None,
-                )
-                print("\nDiscovery stopped.")
-            except GLib.Error as error:
-                print(
-                    f"\nWARNING: Could not stop discovery cleanly: {error}"
-                )
-
-        for subscription_id in subscriptions:
-            bus.signal_unsubscribe(subscription_id)
-
-    print("BLE scan finished.")
-    return 0
+        database.close()
 
 
 if __name__ == "__main__":

@@ -3,8 +3,10 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from bluetooth_sniffer.models import DeviceObservation
-from bluetooth_sniffer.tracker import DeviceTracker
+from bluetooth_sniffer.tracker import DeviceTracker, TrackedDevice
 
 ADDRESS = "DC:23:51:C3:44:73"
 
@@ -111,3 +113,97 @@ def test_tracker_clear_removes_all_devices() -> None:
 
     assert tracker.get_all() == ()
     assert tracker.get(ADDRESS) is None
+
+def test_tracker_restores_persisted_device() -> None:
+    """Restore a device without losing its tracking history."""
+
+    first_seen = datetime(2026, 12, 1, tzinfo=UTC)
+    last_seen = datetime(2026, 12, 10, tzinfo=UTC)
+
+    observation = DeviceObservation(
+        address="AA:BB:CC:DD:EE:FF",
+        observed_at=last_seen,
+        name="Test Device",
+        rssi=-65,
+    )
+
+    tracked_device = TrackedDevice(
+        address="AA:BB:CC:DD:EE:FF",
+        first_seen=first_seen,
+        last_seen=last_seen,
+        observation_count=25,
+        latest_observation=observation,
+    )
+
+    tracker = DeviceTracker()
+    tracker.restore(tracked_device)
+
+    restored = tracker.get("AA:BB:CC:DD:EE:FF")
+
+    assert restored is not None
+    assert restored.address == "AA:BB:CC:DD:EE:FF"
+    assert restored.first_seen == first_seen
+    assert restored.last_seen == last_seen
+    assert restored.observation_count == 25
+    assert restored.latest_observation == observation
+
+
+def test_tracker_continues_count_after_restore() -> None:
+    """Continue tracking from the restored observation count."""
+
+    first_seen = datetime(2026, 12, 1, tzinfo=UTC)
+    last_seen = datetime(2026, 12, 10, tzinfo=UTC)
+
+    previous_observation = DeviceObservation(
+        address="AA:BB:CC:DD:EE:FF",
+        observed_at=last_seen,
+        rssi=-65,
+    )
+
+    tracked_device = TrackedDevice(
+        address="AA:BB:CC:DD:EE:FF",
+        first_seen=first_seen,
+        last_seen=last_seen,
+        observation_count=25,
+        latest_observation=previous_observation,
+    )
+
+    tracker = DeviceTracker()
+    tracker.restore(tracked_device)
+
+    new_observation = DeviceObservation(
+        address="AA:BB:CC:DD:EE:FF",
+        observed_at=last_seen + timedelta(minutes=5),
+        rssi=-58,
+    )
+
+    updated = tracker.update(new_observation)
+
+    assert updated.observation_count == 26
+    assert updated.first_seen == first_seen
+    assert updated.last_seen == new_observation.observed_at
+    assert updated.latest_observation == new_observation
+
+
+def test_tracker_restore_rejects_mismatched_addresses() -> None:
+    """Reject restored devices with inconsistent addresses."""
+
+    timestamp = datetime(2026, 12, 10, tzinfo=UTC)
+
+    observation = DeviceObservation(
+        address="AA:BB:CC:DD:EE:FF",
+        observed_at=timestamp,
+    )
+
+    tracked_device = TrackedDevice(
+        address="11:22:33:44:55:66",
+        first_seen=timestamp,
+        last_seen=timestamp,
+        observation_count=1,
+        latest_observation=observation,
+    )
+
+    tracker = DeviceTracker()
+
+    with pytest.raises(ValueError):
+        tracker.restore(tracked_device)
