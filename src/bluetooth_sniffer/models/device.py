@@ -4,11 +4,21 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from types import MappingProxyType
+
+
+class BluetoothTransport(StrEnum):
+    """Supported Bluetooth discovery transports."""
+
+    BLE = "le"
+    CLASSIC = "bredr"
+    UNKNOWN = "unknown"
 
 
 def _local_now() -> datetime:
     """Return the current timezone-aware local datetime."""
+
     return datetime.now().astimezone()
 
 
@@ -26,6 +36,7 @@ class DeviceObservation:
     service_data: Mapping[str, str] = field(default_factory=dict)
     uuids: tuple[str, ...] = ()
     connectable: bool | None = None
+    transport: BluetoothTransport = BluetoothTransport.UNKNOWN
 
     def __post_init__(self) -> None:
         """Validate and protect observation data."""
@@ -39,6 +50,11 @@ class DeviceObservation:
         ):
             raise ValueError("Observation timestamp must be timezone-aware.")
 
+        object.__setattr__(
+            self,
+            "transport",
+            BluetoothTransport(self.transport),
+        )
         object.__setattr__(
             self,
             "manufacturer_data",

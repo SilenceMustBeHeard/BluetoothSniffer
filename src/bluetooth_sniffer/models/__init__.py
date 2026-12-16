@@ -1,6 +1,12 @@
 
 """Domain models for BluetoothSniffer."""
 
-from bluetooth_sniffer.models.device import DeviceObservation
+from bluetooth_sniffer.models.device import (
+    BluetoothTransport,
+    DeviceObservation,
+)
 
-__all__ = ["DeviceObservation"]
+__all__ = [
+    "BluetoothTransport",
+    "DeviceObservation",
+]
