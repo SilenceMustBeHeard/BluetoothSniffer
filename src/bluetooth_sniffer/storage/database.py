@@ -64,10 +64,35 @@ class Database:
         )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.executescript(SCHEMA)
+
+        try:
+            connection.executescript(SCHEMA)
+            self._migrate(connection)
+        except Exception:
+            connection.close()
+            raise
 
         self.connection = connection
         return connection
+
+    @staticmethod
+    def _migrate(connection: sqlite3.Connection) -> None:
+        """Apply schema migrations to existing databases."""
+
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(observations)"
+            ).fetchall()
+        }
+
+        if "transport" not in columns:
+            connection.execute(
+                """
+                ALTER TABLE observations
+                ADD COLUMN transport TEXT NOT NULL DEFAULT 'unknown'
+                """
+            )
 
     def close(self) -> None:
         """Close the database connection."""
@@ -88,7 +113,7 @@ class Database:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        """Close the connection when leaving a context."""
+        """Close the connection when leaving the context."""
 
         self.close()
 
