@@ -5,7 +5,10 @@ import json
 import sqlite3
 from datetime import datetime
 
-from bluetooth_sniffer.models import DeviceObservation
+from bluetooth_sniffer.models import (
+    BluetoothTransport,
+    DeviceObservation,
+)
 from bluetooth_sniffer.storage.database import Database
 from bluetooth_sniffer.tracker import TrackedDevice
 
@@ -33,7 +36,6 @@ class DeviceRepository:
         """Serialize a datetime using ISO 8601."""
 
         return value.isoformat()
-
 
     @staticmethod
     def _deserialize_observation(
@@ -63,8 +65,8 @@ class DeviceRepository:
                 if row["connectable"] is None
                 else bool(row["connectable"])
             ),
+            transport=BluetoothTransport(row["transport"]),
         )
-
 
     def save(
         self,
@@ -74,9 +76,21 @@ class DeviceRepository:
         """Save a tracked device and append an observation."""
 
         address = self._normalize_address(tracked_device.address)
+
         current_observation = (
-            observation or tracked_device.latest_observation
+            tracked_device.latest_observation
+            if observation is None
+            else observation
         )
+
+        observation_address = self._normalize_address(
+            current_observation.address
+        )
+
+        if address != observation_address:
+            raise ValueError(
+                "Observation address does not match tracked device address."
+            )
 
         with self.database.connect() as connection:
             connection.execute(
@@ -113,9 +127,10 @@ class DeviceRepository:
                     manufacturer_data,
                     service_data,
                     uuids,
-                    connectable
+                    connectable,
+                    transport
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     address,
@@ -136,6 +151,7 @@ class DeviceRepository:
                         if current_observation.connectable is None
                         else int(current_observation.connectable)
                     ),
+                    current_observation.transport.value,
                 ),
             )
 
