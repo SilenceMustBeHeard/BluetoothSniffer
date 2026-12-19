@@ -1,9 +1,11 @@
-
 """Tests for BLE scanner helpers and observation normalization."""
 
 from gi.repository import GLib
 
-from bluetooth_sniffer.models import DeviceObservation
+from bluetooth_sniffer.models import (
+    BluetoothTransport,
+    DeviceObservation,
+)
 from bluetooth_sniffer.scanner.ble_scanner import (
     DEVICE_INTERFACE,
     format_data,
@@ -73,7 +75,7 @@ def test_normalize_device_observation():
     }
 
     observation = normalize_device_observation(DEVICE_PATH, properties)
-
+    assert observation.transport is BluetoothTransport.BLE
     assert isinstance(observation, DeviceObservation)
     assert observation.address == "DC:23:51:C3:44:73"
     assert observation.name == "Test Device"

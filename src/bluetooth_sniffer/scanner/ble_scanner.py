@@ -5,7 +5,10 @@ import argparse
 
 from gi.repository import Gio, GLib
 
-from bluetooth_sniffer.models import DeviceObservation
+from bluetooth_sniffer.models import (
+    BluetoothTransport,
+    DeviceObservation,
+)
 from bluetooth_sniffer.storage import Database, DeviceRepository
 from bluetooth_sniffer.storage.tracker_integration import (
     create_persistent_tracker_callback,
@@ -110,6 +113,7 @@ def normalize_device_observation(path, properties):
         },
         uuids=tuple(uuids),
         connectable=unpack(properties.get("Connectable")),
+        transport=BluetoothTransport.BLE,
     )
 
 
