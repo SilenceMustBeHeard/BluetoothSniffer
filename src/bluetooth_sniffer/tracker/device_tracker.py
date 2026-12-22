@@ -24,6 +24,11 @@ class DeviceTracker:
     def __init__(self) -> None:
         self._devices: dict[str, TrackedDevice] = {}
 
+    @property
+    def device_count(self) -> int:
+        """Return the number of tracked devices."""
+        return len(self._devices)
+
     @staticmethod
     def _normalize_address(address: str) -> str:
         """Normalize a Bluetooth address for consistent lookup."""
