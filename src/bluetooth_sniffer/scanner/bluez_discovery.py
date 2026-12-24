@@ -122,7 +122,7 @@ def emit_observation(path, properties, event, state):
     observation = normalize_device_observation(
         path,
         properties,
-        state.get("transport", BluetoothTransport.BLE),
+        state.get("transport", BluetoothTransport.UNKNOWN)
     )
     state["on_observation"](observation, event)
 
