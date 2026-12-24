@@ -15,6 +15,9 @@ from bluetooth_sniffer.scanner.ble_scanner import (
     on_properties_changed,
     unpack,
 )
+from bluetooth_sniffer.scanner.bluez_discovery import (
+    emit_observation,
+)
 
 DEVICE_PATH = "/org/bluez/hci0/dev_DC_23_51_C3_44_73"
 
@@ -312,3 +315,73 @@ def test_properties_changed_ignores_irrelevant_properties():
     )
 
     assert received == []
+
+def test_emit_observation_uses_ble_transport():
+    received = []
+
+    state = {
+        "transport": BluetoothTransport.BLE,
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    emit_observation(
+        DEVICE_PATH,
+        {"Name": "BLE Device"},
+        "DEVICE DISCOVERED",
+        state,
+    )
+
+    observation, event = received[0]
+
+    assert observation.transport is BluetoothTransport.BLE
+    assert observation.name == "BLE Device"
+    assert event == "DEVICE DISCOVERED"
+
+
+def test_emit_observation_uses_classic_transport():
+    received = []
+
+    state = {
+        "transport": BluetoothTransport.CLASSIC,
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    emit_observation(
+        DEVICE_PATH,
+        {"Name": "Classic Device"},
+        "DEVICE DISCOVERED",
+        state,
+    )
+
+    observation, event = received[0]
+
+    assert observation.transport is BluetoothTransport.CLASSIC
+    assert observation.name == "Classic Device"
+    assert event == "DEVICE DISCOVERED"
+
+
+def test_emit_observation_defaults_to_unknown_transport():
+    received = []
+
+    state = {
+        "on_observation": lambda observation, event: received.append(
+            (observation, event)
+        ),
+    }
+
+    emit_observation(
+        DEVICE_PATH,
+        {"Name": "Unknown Device"},
+        "DEVICE DISCOVERED",
+        state,
+    )
+
+    observation, event = received[0]
+
+    assert observation.transport is BluetoothTransport.UNKNOWN
+    assert observation.name == "Unknown Device"
+    assert event == "DEVICE DISCOVERED"
