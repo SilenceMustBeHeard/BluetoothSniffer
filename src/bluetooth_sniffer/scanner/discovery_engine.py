@@ -123,13 +123,10 @@ def run_discovery(
             )
         )
 
-        discovery_filter = GLib.Variant(
-            "a{sv}",
-            {
-                "Transport": GLib.Variant("s", transport.value),
-                "DuplicateData": GLib.Variant("b", True),
-            },
-        )
+        discovery_filter = {
+            "Transport": GLib.Variant("s", transport.value),
+            "DuplicateData": GLib.Variant("b", True),
+}
 
         bus.call_sync(
             BLUEZ_SERVICE,
