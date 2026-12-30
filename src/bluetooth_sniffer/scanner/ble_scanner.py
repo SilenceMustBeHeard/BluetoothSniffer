@@ -1,40 +1,37 @@
-"""Passive BLE discovery using BlueZ D-Bus."""
+
+"""Passive BLE discovery using the shared BlueZ discovery engine."""
 
 import argparse
 
-from gi.repository import Gio, GLib
+from gi.repository import GLib
 
 from bluetooth_sniffer.models import BluetoothTransport
 from bluetooth_sniffer.scanner.bluez_discovery import (
-    ADAPTER_INTERFACE,
-    BLUEZ_SERVICE,
     DEFAULT_ADAPTER_PATH,
     DEVICE_INTERFACE,
-    OBJECT_MANAGER,
-    PROPERTIES_INTERFACE,
-    get_managed_objects,
+    format_data,
+    get_device_address,
     on_interfaces_added,
     on_properties_changed,
     unpack,
 )
 from bluetooth_sniffer.scanner.bluez_discovery import (
-    format_data as _format_data,
-)
-from bluetooth_sniffer.scanner.bluez_discovery import (
-    get_device_address as _get_device_address,
-)
-from bluetooth_sniffer.scanner.bluez_discovery import (
     normalize_device_observation as normalize_bluez_observation,
 )
+from bluetooth_sniffer.scanner.discovery_engine import run_discovery
 from bluetooth_sniffer.storage import Database, DeviceRepository
-from bluetooth_sniffer.storage.tracker_integration import (
-    create_persistent_tracker_callback,
-)
 from bluetooth_sniffer.tracker import DeviceTracker, TrackedDevice
 
-format_data = _format_data
-get_device_address = _get_device_address
-
+__all__ = [
+    "DEVICE_INTERFACE",
+    "DEVICE_PREFIX",
+    "format_data",
+    "get_device_address",
+    "normalize_device_observation",
+    "on_interfaces_added",
+    "on_properties_changed",
+    "unpack",
+]
 ADAPTER_PATH = DEFAULT_ADAPTER_PATH
 DEVICE_PREFIX = ADAPTER_PATH + "/dev_"
 
@@ -67,15 +64,9 @@ def print_tracked_device(tracked_device: TrackedDevice, event: str):
     """Print the latest observation and tracking statistics."""
     print_observation(tracked_device.latest_observation, event)
 
-    print(
-        f"First seen:   {tracked_device.first_seen.isoformat()}"
-    )
-    print(
-        f"Last seen:    {tracked_device.last_seen.isoformat()}"
-    )
-    print(
-        f"Observations: {tracked_device.observation_count}"
-    )
+    print(f"First seen:   {tracked_device.first_seen.isoformat()}")
+    print(f"Last seen:    {tracked_device.last_seen.isoformat()}")
+    print(f"Observations: {tracked_device.observation_count}")
 
 
 def main():
@@ -105,154 +96,14 @@ def main():
     tracker = DeviceTracker()
 
     try:
-        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        managed_objects = get_managed_objects(bus)
-
-        adapter = managed_objects.get(ADAPTER_PATH)
-
-        if adapter is None:
-            raise RuntimeError(
-                f"Bluetooth adapter not found: {ADAPTER_PATH}"
-            )
-
-        adapter_properties = adapter.get(ADAPTER_INTERFACE, {})
-
-        if not unpack(adapter_properties.get("Powered", False)):
-            raise RuntimeError(
-                f"Bluetooth adapter is not powered: {ADAPTER_PATH}"
-            )
-
-        if unpack(adapter_properties.get("Discovering", False)):
-            raise RuntimeError(
-                f"Bluetooth adapter is already discovering: {ADAPTER_PATH}"
-            )
-
-        device_cache = {}
-
-        for path, interfaces in managed_objects.items():
-            if not path.startswith(DEVICE_PREFIX):
-                continue
-
-            properties = interfaces.get(DEVICE_INTERFACE)
-
-            if properties is not None:
-                device_cache[path] = dict(properties)
-
-        restored_devices = repository.get_all()
-
-        for tracked_device in restored_devices:
-            tracker.restore(tracked_device)
-
-        print(f"Adapter:   {ADAPTER_PATH}")
-        print(f"Duration:  {args.duration} seconds")
-        print(f"Database:  {args.database}")
-        print(f"Restored:  {len(restored_devices)} tracked devices")
-        print("Transport: BLE")
-        print("\nStarting passive BLE discovery...")
-
-        state = {
-            "devices": device_cache,
-            "device_prefix": DEVICE_PREFIX,
-            "transport": BluetoothTransport.BLE,
-            "on_observation": create_persistent_tracker_callback(
-                tracker,
-                repository,
-                print_tracked_device,
-            ),
-        }
-
-        subscriptions = []
-
-        subscriptions.append(
-            bus.signal_subscribe(
-                BLUEZ_SERVICE,
-                OBJECT_MANAGER,
-                "InterfacesAdded",
-                None,
-                None,
-                Gio.DBusSignalFlags.NONE,
-                on_interfaces_added,
-                state,
-            )
+        run_discovery(
+            adapter_path=ADAPTER_PATH,
+            transport=BluetoothTransport.BLE,
+            duration=args.duration,
+            repository=repository,
+            tracker=tracker,
+            on_tracked_device=print_tracked_device,
         )
-
-        subscriptions.append(
-            bus.signal_subscribe(
-                BLUEZ_SERVICE,
-                PROPERTIES_INTERFACE,
-                "PropertiesChanged",
-                None,
-                None,
-                Gio.DBusSignalFlags.NONE,
-                on_properties_changed,
-                state,
-            )
-        )
-
-        discovery_filter = GLib.Variant(
-            "a{sv}",
-            {
-                "Transport": GLib.Variant("s", "le"),
-                "DuplicateData": GLib.Variant("b", True),
-            },
-        )
-
-        bus.call_sync(
-            BLUEZ_SERVICE,
-            ADAPTER_PATH,
-            ADAPTER_INTERFACE,
-            "SetDiscoveryFilter",
-            GLib.Variant("(a{sv})", (discovery_filter,)),
-            None,
-            Gio.DBusCallFlags.NONE,
-            5000,
-            None,
-        )
-
-        bus.call_sync(
-            BLUEZ_SERVICE,
-            ADAPTER_PATH,
-            ADAPTER_INTERFACE,
-            "StartDiscovery",
-            None,
-            None,
-            Gio.DBusCallFlags.NONE,
-            5000,
-            None,
-        )
-
-        print("\nDiscovery started.")
-
-        loop = GLib.MainLoop()
-
-        GLib.timeout_add_seconds(
-            args.duration,
-            lambda: (loop.quit(), False)[1],
-        )
-
-        try:
-            loop.run()
-        finally:
-            print("\nStopping BLE discovery...")
-
-            try:
-                bus.call_sync(
-                    BLUEZ_SERVICE,
-                    ADAPTER_PATH,
-                    ADAPTER_INTERFACE,
-                    "StopDiscovery",
-                    None,
-                    None,
-                    Gio.DBusCallFlags.NONE,
-                    5000,
-                    None,
-                )
-            finally:
-                for subscription in subscriptions:
-                    bus.signal_unsubscribe(subscription)
-
-        print("\nDiscovery completed.")
-        print(f"Tracked devices: {len(tracker.devices)}")
 
     except GLib.Error as error:
         print(f"\nBlueZ D-Bus error: {error}")
